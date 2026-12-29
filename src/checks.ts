@@ -63,7 +63,7 @@ export async function runCheck(monitor: Monitor): Promise<CheckResult> {
       }
 
       const socket = connect({ hostname, port });
-      
+
       let timeoutId: ReturnType<typeof setTimeout>;
       const timeoutPromise = new Promise((_, reject) => {
         timeoutId = setTimeout(() => reject(new Error('Timeout')), monitor.timeout_ms);
