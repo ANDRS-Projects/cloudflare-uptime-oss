@@ -22,13 +22,14 @@ echo ""
 echo -e "${CYAN}Checking prerequisites...${RESET}"
 
 if ! command -v node >/dev/null 2>&1; then
-  echo "Error: Node.js is required. Install it from https://nodejs.org/ (v20 or later)."
+  echo "Error: Node.js is required. Install it from https://nodejs.org/ (v22.19 or later)."
   exit 1
 fi
 
-NODE_VERSION=$(node --version | sed 's/v//' | cut -d. -f1)
-if [ "$NODE_VERSION" -lt 20 ]; then
-  echo "Error: Node.js 20 or later is required (found $(node --version))."
+NODE_MAJOR=$(node --version | sed 's/v//' | cut -d. -f1)
+NODE_MINOR=$(node --version | cut -d. -f2)
+if [ "$NODE_MAJOR" -lt 22 ] || { [ "$NODE_MAJOR" -eq 22 ] && [ "$NODE_MINOR" -lt 19 ]; }; then
+  echo "Error: Node.js 22.19 or later is required (found $(node --version))."
   exit 1
 fi
 
