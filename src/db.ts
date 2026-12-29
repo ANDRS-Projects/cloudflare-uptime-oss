@@ -110,12 +110,44 @@ export async function getChecks(
 
 // Aggregates in SQL instead of fetching raw rows: D1 still scans the same
 // checked_at >= since range (rows_read cost is unchanged), but returns at
-// most `count` grouped rows instead of up to ~43k raw ones for a
-// 1-minute-interval monitor — and D1 query execution isn't counted against
-// the Worker's CPU time limit, only what the Worker does with the rows it
-// gets back is. Fetching+looping over the raw rows for this was eating into
-// the Workers Free plan's 10ms/request CPU budget on status pages with
+// most 24 grouped rows instead of up to ~43k raw ones for a 1-minute-interval
+// monitor — and D1 query execution isn't counted against the Worker's CPU
+// time limit, only what the Worker does with the rows it gets back is. That
+// full raw fetch (plus the JS-side bucketing loop over it) was blowing the
+// Workers Free plan's 10ms CPU-time-per-request budget on status pages with
 // several high-frequency monitors.
+export async function getLatencyBucketsAgg(
+  db: D1Database,
+  monitorId: string,
+  sinceEpoch: number
+): Promise<Array<{ avg_ms: number | null; ok: boolean }>> {
+  const BUCKET_COUNT = 24;
+  const BUCKET_SECONDS = 3600;
+  const untilEpoch = sinceEpoch + BUCKET_COUNT * BUCKET_SECONDS;
+
+  const r = await db
+    .prepare(
+      `SELECT
+        CAST((checked_at - ?) / ? AS INTEGER) AS bucket_idx,
+        SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END) AS down_cnt,
+        SUM(CASE WHEN ok = 1 AND latency_ms IS NOT NULL THEN latency_ms ELSE 0 END) AS latency_sum,
+        SUM(CASE WHEN ok = 1 AND latency_ms IS NOT NULL THEN 1 ELSE 0 END) AS latency_cnt
+      FROM checks
+      WHERE monitor_id = ? AND checked_at >= ? AND checked_at < ?
+      GROUP BY bucket_idx`
+    )
+    .bind(sinceEpoch, BUCKET_SECONDS, monitorId, sinceEpoch, untilEpoch)
+    .all<{ bucket_idx: number; down_cnt: number; latency_sum: number; latency_cnt: number }>();
+
+  const byIdx = new Map(r.results.map((row) => [row.bucket_idx, row]));
+  return Array.from({ length: BUCKET_COUNT }, (_, i) => {
+    const row = byIdx.get(i);
+    if (!row) return { avg_ms: null, ok: true };
+    const avg_ms = row.latency_cnt ? Math.round(row.latency_sum / row.latency_cnt) : null;
+    return { avg_ms, ok: row.down_cnt === 0 };
+  });
+}
+
 // Fixed epoch-aligned bucket width backing uptime_bucket_rollups. 30d/8h = 90
 // buckets, and 7d/8h = 21 exactly, which is what lets uptime_7d fall out of
 // the same 90-bucket scan as uptime_30d with no separate query.
@@ -128,10 +160,10 @@ export async function deleteOldUptimeBuckets(db: D1Database, cutoff: number): Pr
 // Combines the 90-bucket uptime bar with uptime_30d/uptime_7d in one read.
 // Backed by uptime_bucket_rollups (kept current by cron.ts on every check)
 // rather than the raw checks table, so this is always a read of at most
-// `count` rows (90) regardless of check volume or visitor count — previously
-// this scanned the full 30-day checked_at range per request. `start` must be
-// aligned to UPTIME_BUCKET_SECONDS for bucket_idx to come out as a clean
-// integer.
+// `count` rows (90) regardless of check volume or how many visitors hit the
+// page — previously this scanned the full 30-day checked_at range per
+// request. `start` must be aligned to UPTIME_BUCKET_SECONDS for bucket_idx to
+// come out as a clean integer.
 export async function getUptimeBucketsAndSummary(
   db: D1Database,
   monitorId: string,
@@ -177,46 +209,6 @@ export async function getUptimeBucketsAndSummary(
     uptime30: total30 ? Math.round((up30 / total30) * 1000) / 10 : 100,
     uptime7: total7 ? Math.round((up7 / total7) * 1000) / 10 : 100,
   };
-}
-
-// Aggregates in SQL instead of fetching raw rows: D1 still scans the same
-// checked_at >= since range (rows_read cost is unchanged), but returns at
-// most 24 grouped rows instead of up to ~43k raw ones for a 1-minute-interval
-// monitor — and D1 query execution isn't counted against the Worker's CPU
-// time limit, only what the Worker does with the rows it gets back is. That
-// full raw fetch (plus the JS-side bucketing loop over it) was blowing the
-// Workers Free plan's 10ms CPU-time-per-request budget on status pages with
-// several high-frequency monitors.
-export async function getLatencyBucketsAgg(
-  db: D1Database,
-  monitorId: string,
-  sinceEpoch: number
-): Promise<Array<{ avg_ms: number | null; ok: boolean }>> {
-  const BUCKET_COUNT = 24;
-  const BUCKET_SECONDS = 3600;
-  const untilEpoch = sinceEpoch + BUCKET_COUNT * BUCKET_SECONDS;
-
-  const r = await db
-    .prepare(
-      `SELECT
-        CAST((checked_at - ?) / ? AS INTEGER) AS bucket_idx,
-        SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END) AS down_cnt,
-        SUM(CASE WHEN ok = 1 AND latency_ms IS NOT NULL THEN latency_ms ELSE 0 END) AS latency_sum,
-        SUM(CASE WHEN ok = 1 AND latency_ms IS NOT NULL THEN 1 ELSE 0 END) AS latency_cnt
-      FROM checks
-      WHERE monitor_id = ? AND checked_at >= ? AND checked_at < ?
-      GROUP BY bucket_idx`
-    )
-    .bind(sinceEpoch, BUCKET_SECONDS, monitorId, sinceEpoch, untilEpoch)
-    .all<{ bucket_idx: number; down_cnt: number; latency_sum: number; latency_cnt: number }>();
-
-  const byIdx = new Map(r.results.map((row) => [row.bucket_idx, row]));
-  return Array.from({ length: BUCKET_COUNT }, (_, i) => {
-    const row = byIdx.get(i);
-    if (!row) return { avg_ms: null, ok: true };
-    const avg_ms = row.latency_cnt ? Math.round(row.latency_sum / row.latency_cnt) : null;
-    return { avg_ms, ok: row.down_cnt === 0 };
-  });
 }
 
 // Writes the check row and its uptime_bucket_rollups upsert in a single D1
