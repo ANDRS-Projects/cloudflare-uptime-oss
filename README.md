@@ -68,7 +68,7 @@ Self-hosted uptime monitoring on Cloudflare Workers with public status pages —
 
 ## Prerequisites
 
-- [Node.js](https://nodejs.org/) 20+ (Node 24 recommended — matches the CI workflow)
+- [Node.js](https://nodejs.org/) 22.19+ (Node 24 recommended — matches the CI workflow)
 - [Wrangler CLI](https://developers.cloudflare.com/workers/wrangler/) — installed via `npm install` (listed as a dev dependency)
 - A [Cloudflare account](https://dash.cloudflare.com/sign-up) (free tier is sufficient)
 - A Cloudflare API token with **Workers:Edit**, **D1:Edit**, and **R2:Edit** permissions
