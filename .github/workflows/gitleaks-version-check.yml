@@ -37,7 +37,7 @@ jobs:
 
       - name: Open PR with the bump
         if: steps.check.outputs.latest != '' && steps.check.outputs.latest != steps.check.outputs.current
-        uses: peter-evans/create-pull-request@v6
+        uses: peter-evans/create-pull-request@c5a7806660adbe173f04e3e038b0ccdcd758773c # v6.1.0
         with:
           commit-message: "Bump pinned Gitleaks version to v${{ steps.check.outputs.latest }}"
           title: "Bump pinned Gitleaks version to v${{ steps.check.outputs.latest }}"
